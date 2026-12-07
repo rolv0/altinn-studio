@@ -10,7 +10,7 @@ namespace Studioctl.Tests.Upgrade.v8Tov9;
 public sealed class DockerfileMigrationTests
 {
     private static DockerfileMigration.Result Rewrite(string dockerfile) =>
-        DockerfileMigration.Rewrite(dockerfile.Split('\n'), "11.0", "9-11.0");
+        DockerfileMigration.Rewrite(dockerfile.Split('\n'));
 
     private static string Text(DockerfileMigration.Result result) => string.Join('\n', result.Lines);
 
@@ -102,7 +102,7 @@ public sealed class DockerfileMigrationTests
         );
         Assert.StartsWith("FROM ghcr.io/altinn/altinn-studio/forms-app-dotnet-build:9-11.0 AS build", Text(result));
         // Without ICU before, the app formats with real cultures now, which the report says.
-        Assert.Contains(result.Messages, message => message.Text.Contains("no ICU", StringComparison.Ordinal));
+        Assert.Contains(result.Messages, message => message.Text.Contains("now with ICU", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -136,9 +136,7 @@ public sealed class DockerfileMigrationTests
     [Theory]
     [InlineData("RUN apk add --no-cache socat")]
     [InlineData("RUN apk add --no-cache fontconfig ttf-liberation ttf-dejavu && fc-cache -fv")]
-    [InlineData("HEALTHCHECK CMD wget -q --spider http://localhost:5005/health || exit 1")]
-    [InlineData("ENTRYPOINT dotnet Altinn.Application.dll")]
-    public void ALastStageThatNeedsAShellStaysOnAlpine(string instruction)
+    public void ALastStageThatInstallsOtherPackagesStaysOnAlpine(string instruction)
     {
         var dockerfile = $"""
             FROM mcr.microsoft.com/dotnet/sdk:8.0-alpine AS build
@@ -165,6 +163,7 @@ public sealed class DockerfileMigrationTests
         );
         var todo = Assert.Single(result.Messages, message => message.Status == UpgradeMessageStatus.Todo);
         Assert.Contains(instruction, todo.Text, StringComparison.Ordinal);
+        Assert.Contains(result.Messages, message => message.Text == "Build stage: forms-app-dotnet-build:9-11.0");
     }
 
     [Fact]
@@ -177,15 +176,5 @@ public sealed class DockerfileMigrationTests
         Assert.Equal(dockerfile.Split('\n'), result.Lines);
         Assert.Empty(result.Messages);
         Assert.True(result.FoundDotnetImage);
-    }
-
-    [Fact]
-    public void ANetVersionWithoutBaseImagesMovesToMicrosoftsAlpineImages()
-    {
-        var result = DockerfileMigration.Rewrite(TemplateDockerfile("v8").Split('\n'), "12.0", baseImageTag: null);
-
-        Assert.Contains("FROM mcr.microsoft.com/dotnet/sdk:12.0-alpine AS build", result.Lines);
-        Assert.Contains("FROM mcr.microsoft.com/dotnet/aspnet:12.0-alpine AS final", result.Lines);
-        Assert.Contains("USER dotnet", result.Lines);
     }
 }

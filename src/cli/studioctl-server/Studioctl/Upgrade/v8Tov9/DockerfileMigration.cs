@@ -3,85 +3,56 @@ using System.Text.RegularExpressions;
 namespace Altinn.Studio.Cli.Upgrade.v8Tov9;
 
 /// <summary>
-/// Moves the app's Dockerfile to the forms app base images (src/App/base-images) for the target framework. A stage
-/// stays on Microsoft's Alpine images, at the target framework's version, when it runs something the base image
-/// cannot: the build image has no apk, and the last stage's image has no shell.
+/// Moves the app's Dockerfile to the forms app base images (src/App/base-images). A stage stays on Microsoft's
+/// Alpine image when it runs something the base image cannot: the build image has no apk, and the last stage's image
+/// has no shell.
 /// </summary>
 internal static class DockerfileMigration
 {
     internal const string BuildImage = "ghcr.io/altinn/altinn-studio/forms-app-dotnet-build";
     internal const string RuntimeImage = "ghcr.io/altinn/altinn-studio/forms-app-dotnet";
 
-    // The tag the base images carry for each .NET version: the major of the app libraries, then the .NET version.
-    private static readonly Dictionary<string, string> _baseImageTags = new(StringComparer.Ordinal)
-    {
-        ["11.0"] = "9-11.0",
-    };
+    // The .NET version the base images carry, and their tag: the major of the app libraries, then the .NET version.
+    private const string BaseImageVersion = "11.0";
+    private const string BaseImageTag = "9-11.0";
 
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(1);
 
     // FROM mcr.microsoft.com/dotnet/{sdk|aspnet}:<tag>[@<digest>][ AS <stage>]
     private static readonly Regex _microsoftImage = new(
-        @"^FROM\s+mcr\.microsoft\.com/dotnet/(?<image>sdk|aspnet):\S+(?<stage>\s+AS\s+\S+)?\s*$",
-        RegexOptions.IgnoreCase,
+        @"^FROM mcr\.microsoft\.com/dotnet/(?<image>sdk|aspnet):\S+(?<stage> AS \S+)?$",
+        RegexOptions.None,
         _timeout
     );
 
     private static readonly Regex _baseImage = new(
-        @"^FROM\s+ghcr\.io/altinn/altinn-studio/forms-app-dotnet(-build)?:",
-        RegexOptions.IgnoreCase,
+        @"^FROM ghcr\.io/altinn/altinn-studio/forms-app-dotnet(-build)?:",
+        RegexOptions.None,
         _timeout
     );
 
-    // What the build stage of 51 apps in production and tt02 installs, for an npm build MSBuild runs.
+    // The build stage of 51 apps in production and tt02 installs npm for an npm build that MSBuild runs.
     private const string ApkNpm = "RUN apk add --no-cache npm";
     private const string AptNpm =
         "RUN apt-get update && apt-get install --yes --no-install-recommends npm && rm -rf /var/lib/apt/lists/*";
 
-    // The RUN instructions of the last stage that the base image does instead.
-    private static readonly (Regex Pattern, string? Report)[] _coveredRuns =
-    [
-        // The user and group: the base image runs as Microsoft's user app.
-        (
-            new(
-                @"^RUN\s+addgroup\s+-g\s+\d+\s+dotnet\s+&&\s+adduser\s+-u\s+\d+\s+-G\s+dotnet\s+-D\s+-s\s+/bin/false\s+dotnet$",
-                RegexOptions.None,
-                _timeout
-            ),
-            null
-        ),
-        // ICU and tzdata, which the base image has.
-        (
-            new(
-                @"^RUN\s+(apk\s+update\s+&&\s+)?apk\s+(add|--no-cache\s+add)(\s+--no-cache)?(\s+(icu-libs|icu-data-full|tzdata))+$",
-                RegexOptions.None,
-                _timeout
-            ),
-            null
-        ),
-        // The folder of the Application Insights channel, which v9 does not use.
-        (new(@"^RUN\s+mkdir\s+(-p\s+)?/tmp/logtelemetry$", RegexOptions.None, _timeout), null),
-        (
-            new(@"^RUN\s+printenv$", RegexOptions.None, _timeout),
-            "Removed `RUN printenv`, which only printed the build's environment."
-        ),
-    ];
+    // The RUN instructions in the fleet's last stages that the base image does instead: the user and group, ICU and
+    // tzdata, the Application Insights folder v9 doesn't use, and printenv, which only prints at build time.
+    private static readonly Regex _coveredRun = new(
+        @"^RUN (addgroup -g \d+ dotnet && adduser -u \d+ -G dotnet -D -s /bin/false dotnet"
+            + @"|(apk update && )?apk add( --no-cache)?( (icu-libs|icu-data-full|tzdata))+"
+            + @"|mkdir /tmp/logtelemetry"
+            + @"|printenv)$",
+        RegexOptions.None,
+        _timeout
+    );
 
     // The other instructions of the last stage that the base image does instead.
     private static readonly Regex _coveredInstruction = new(
-        @"^(USER\s+dotnet|ENV\s+DOTNET_SYSTEM_GLOBALIZATION_INVARIANT[=\s]\S*|ENV\s+ASPNETCORE_URLS=|ENV\s+ASPNETCORE_HTTP_PORTS=)$",
-        RegexOptions.IgnoreCase,
+        @"^(USER dotnet|ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false|ENV ASPNETCORE_URLS=|ENV ASPNETCORE_HTTP_PORTS=)$",
+        RegexOptions.None,
         _timeout
     );
-
-    // What an image without a shell cannot do in its last stage, besides an unknown RUN.
-    private static readonly Regex _needsShell = new(
-        @"^(HEALTHCHECK|SHELL|ONBUILD|ADD)\b|^(ENTRYPOINT|CMD)\s+[^\[\s]",
-        RegexOptions.IgnoreCase,
-        _timeout
-    );
-
-    private static readonly Regex _icu = new(@"\bicu-libs\b", RegexOptions.None, _timeout);
 
     /// <returns>
     /// Returns 0 on success, 3 for manual follow up.
@@ -94,31 +65,28 @@ internal static class DockerfileMigration
             UpgradeConsole.Skip("No Dockerfile found");
             return 0;
         }
+        if (targetFramework != "net" + BaseImageVersion)
+        {
+            UpgradeConsole.Todo($"The forms app base images carry .NET {BaseImageVersion}, not {targetFramework}");
+            return 3;
+        }
 
-        var version = targetFramework.StartsWith("net", StringComparison.OrdinalIgnoreCase)
-            ? targetFramework["net".Length..]
-            : targetFramework;
         var lines = await File.ReadAllLinesAsync(dockerfilePath);
-        var result = _baseImageTags.TryGetValue(version, out var tag)
-            ? Rewrite(lines, version, tag)
-            : Rewrite(lines, version, baseImageTag: null);
-
+        var result = Rewrite(lines);
         if (!result.Lines.SequenceEqual(lines))
             await File.WriteAllLinesAsync(dockerfilePath, result.Lines);
 
+        if (!result.FoundDotnetImage)
+        {
+            UpgradeConsole.Todo(
+                "No .NET base image found in the Dockerfile. Update the .NET version by hand to match the app."
+            );
+            return 3;
+        }
+        if (result.Messages.Count == 0)
+            UpgradeConsole.Skip($"Already on the forms app base images {BaseImageTag}");
         foreach (var (status, text) in result.Messages)
             UpgradeConsole.Message(status, text);
-        if (result.Messages.Count == 0)
-        {
-            if (!result.FoundDotnetImage)
-            {
-                UpgradeConsole.Todo(
-                    "No .NET base image found in the Dockerfile. Update the .NET version by hand to match the app."
-                );
-                return 3;
-            }
-            UpgradeConsole.Skip("Already builds on the images for the app's .NET version");
-        }
         return result.Messages.Any(message => message.Status == UpgradeMessageStatus.Todo) ? 3 : 0;
     }
 
@@ -128,15 +96,11 @@ internal static class DockerfileMigration
         bool FoundDotnetImage
     );
 
-    /// <summary>
-    /// Rewrites the Dockerfile's lines. Without a base image tag for the .NET version, every Microsoft image moves to
-    /// that version's Alpine tag.
-    /// </summary>
-    internal static Result Rewrite(IReadOnlyList<string> lines, string version, string? baseImageTag)
+    internal static Result Rewrite(IReadOnlyList<string> lines)
     {
         var instructions = Instruction.Parse(lines);
         var lastFrom = instructions.FindLastIndex(instruction => instruction.Keyword == "FROM");
-        var drop = new HashSet<Instruction>();
+        var drop = new List<Instruction>();
         var replace = new Dictionary<Instruction, string>();
         var messages = new List<(UpgradeMessageStatus, string)>();
         var foundDotnetImage = false;
@@ -146,8 +110,6 @@ internal static class DockerfileMigration
             var from = instructions[index];
             if (from.Keyword != "FROM")
                 continue;
-            var end = instructions.FindIndex(index + 1, instruction => instruction.Keyword == "FROM");
-            var stage = instructions.GetRange(index + 1, (end < 0 ? instructions.Count : end) - index - 1);
             if (_baseImage.IsMatch(from.Text))
             {
                 foundDotnetImage = true;
@@ -157,131 +119,121 @@ internal static class DockerfileMigration
             if (!match.Success)
                 continue;
             foundDotnetImage = true;
-            var stageSuffix = match.Groups["stage"].Value;
-            var alpine = $"FROM mcr.microsoft.com/dotnet/{match.Groups["image"].Value}:{version}-alpine{stageSuffix}";
+            var end = instructions.FindIndex(index + 1, instruction => instruction.Keyword == "FROM");
+            var stage = instructions[(index + 1)..(end < 0 ? instructions.Count : end)];
+            var image = match.Groups["image"].Value;
+            var stageName = match.Groups["stage"].Value;
+            var runs = stage.Where(instruction => instruction.Keyword == "RUN").ToList();
 
-            var moves = baseImageTag is not null;
-            if (match.Groups["image"].Value.Equals("sdk", StringComparison.OrdinalIgnoreCase))
+            if (image == "sdk")
             {
-                var apk = stage.Where(instruction => instruction.Keyword == "RUN" && instruction.Text.Contains("apk "));
-                var unknown = apk.Where(instruction => instruction.Text != ApkNpm).ToList();
-                if (moves && unknown.Count > 0)
+                var apk = runs.Where(run => run.Text.Contains("apk ", StringComparison.Ordinal)).ToList();
+                var other = apk.Find(run => run.Text != ApkNpm);
+                if (other is null)
                 {
-                    moves = false;
-                    messages.Add(
-                        (
-                            UpgradeMessageStatus.Warning,
-                            $"A build stage runs `{unknown[0].Text}`, and the build image has no apk. The stage stays on Microsoft's Alpine SDK image, which Studio does not patch."
-                        )
-                    );
-                }
-                if (moves)
-                {
-                    replace[from] = $"FROM {BuildImage}:{baseImageTag}{stageSuffix}";
+                    replace[from] = $"FROM {BuildImage}:{BaseImageTag}{stageName}";
+                    messages.Add((UpgradeMessageStatus.Ok, $"Build stage: forms-app-dotnet-build:{BaseImageTag}"));
                     foreach (var npm in apk)
-                    {
                         replace[npm] = AptNpm;
+                    if (apk.Count > 0)
                         messages.Add(
-                            (
-                                UpgradeMessageStatus.Info,
-                                "The build stage installs npm with apt-get, since the build image is Ubuntu."
-                            )
+                            (UpgradeMessageStatus.Info, "Build stage: npm from apt-get, since the image is Ubuntu")
                         );
-                    }
+                    continue;
                 }
-            }
-            else if (moves && index == lastFrom)
-            {
-                var blocking = stage
-                    .Where(instruction =>
-                        instruction.Keyword == "RUN"
-                            ? !_coveredRuns.Any(covered => covered.Pattern.IsMatch(instruction.Text))
-                            : _needsShell.IsMatch(instruction.Text)
+                messages.Add(
+                    (
+                        UpgradeMessageStatus.Warning,
+                        $"Build stage: stays on sdk:{BaseImageVersion}-alpine. forms-app-dotnet-build has no apk for {other.Text}"
                     )
-                    .ToList();
-                if (blocking.Count > 0)
+                );
+            }
+            else if (index == lastFrom)
+            {
+                var other = runs.Find(run => !_coveredRun.IsMatch(run.Text));
+                if (other is null)
                 {
-                    moves = false;
-                    messages.Add(
-                        (
-                            UpgradeMessageStatus.Todo,
-                            $"The last stage runs `{blocking[0].Text}`, which the forms app base image cannot, since it has no shell or package manager. The stage stays on Microsoft's Alpine image, which Studio does not patch. Remove it, or copy the files the app needs from another stage, to move to {RuntimeImage}:{baseImageTag}."
+                    replace[from] = $"FROM {RuntimeImage}:{BaseImageTag}{stageName}";
+                    messages.Add((UpgradeMessageStatus.Ok, $"Last stage: forms-app-dotnet:{BaseImageTag}"));
+                    drop.AddRange(
+                        stage.Where(instruction =>
+                            _coveredRun.IsMatch(instruction.Text) || _coveredInstruction.IsMatch(instruction.Text)
                         )
                     );
-                }
-                else
-                {
-                    replace[from] = $"FROM {RuntimeImage}:{baseImageTag}{stageSuffix}";
-                    foreach (var instruction in stage)
-                    {
-                        var covered = _coveredRuns.FirstOrDefault(covered => covered.Pattern.IsMatch(instruction.Text));
-                        if (covered.Pattern is not null || _coveredInstruction.IsMatch(instruction.Text))
-                        {
-                            drop.Add(instruction);
-                            if (covered.Report is not null)
-                                messages.Add((UpgradeMessageStatus.Info, covered.Report));
-                        }
-                    }
-                    if (!stage.Any(instruction => instruction.Keyword == "RUN" && _icu.IsMatch(instruction.Text)))
+                    if (runs.Any(run => run.Text == "RUN printenv"))
                         messages.Add(
                             (
                                 UpgradeMessageStatus.Info,
-                                "The app had no ICU, and now gets it: it formats dates and numbers for cultures such as nb-NO, rather than as the invariant culture."
+                                "Last stage: removed RUN printenv, which only printed at build time"
                             )
                         );
+                    if (!runs.Any(run => run.Text.Contains("icu-libs", StringComparison.Ordinal)))
+                        messages.Add(
+                            (
+                                UpgradeMessageStatus.Info,
+                                "Last stage: now with ICU, so the app formats for cultures such as nb-NO, not the invariant culture"
+                            )
+                        );
+                    continue;
                 }
-            }
-            else if (moves)
-            {
-                moves = false;
+                messages.Add(
+                    (
+                        UpgradeMessageStatus.Todo,
+                        $"Last stage: stays on aspnet:{BaseImageVersion}-alpine, without Studio's patches. forms-app-dotnet has no shell for {other.Text}: remove it, or copy the files it adds from another stage"
+                    )
+                );
             }
 
-            if (!moves && from.Text != alpine)
+            var alpine = $"FROM mcr.microsoft.com/dotnet/{image}:{BaseImageVersion}-alpine{stageName}";
+            if (from.Text != alpine)
                 replace[from] = alpine;
         }
 
-        if (replace.Count == 0 && drop.Count == 0)
+        if (replace.Count == 0)
             return new Result([.. lines], messages, foundDotnetImage);
+        return new Result(Write(lines, replace, drop), messages, foundDotnetImage);
+    }
 
-        var output = new List<string>();
-        var dropped = new HashSet<int>();
+    private static List<string> Write(
+        IReadOnlyList<string> lines,
+        Dictionary<Instruction, string> replace,
+        List<Instruction> drop
+    )
+    {
+        var skipped = new HashSet<int>();
         foreach (var instruction in drop)
         {
             for (var line = instruction.Start; line <= instruction.End; line++)
-                dropped.Add(line);
+                skipped.Add(line);
             // The comment directly above a dropped instruction is about it.
             for (var line = instruction.Start - 1; line >= 0 && lines[line].TrimStart().StartsWith('#'); line--)
-                dropped.Add(line);
+                skipped.Add(line);
         }
         var replacements = new Dictionary<int, string>();
         foreach (var (instruction, text) in replace)
         {
             replacements[instruction.Start] = text;
             for (var line = instruction.Start + 1; line <= instruction.End; line++)
-                dropped.Add(line);
+                skipped.Add(line);
         }
+
+        var output = new List<string>();
         for (var line = 0; line < lines.Count; line++)
         {
             if (replacements.TryGetValue(line, out var replacement))
-            {
                 output.Add(replacement);
-                continue;
-            }
-            if (dropped.Contains(line))
-                continue;
             // One blank line where removed lines leave several.
-            if (string.IsNullOrWhiteSpace(lines[line]) && output.Count > 0 && string.IsNullOrWhiteSpace(output[^1]))
-                continue;
-            output.Add(lines[line]);
+            else if (
+                !skipped.Contains(line)
+                && (
+                    !string.IsNullOrWhiteSpace(lines[line])
+                    || output.Count == 0
+                    || !string.IsNullOrWhiteSpace(output[^1])
+                )
+            )
+                output.Add(lines[line]);
         }
-        var summary = replace
-            .Keys.Where(instruction => instruction.Keyword == "FROM")
-            .Select(instruction => replace[instruction]);
-        if (summary.Any(from => from.Contains("ghcr.io/", StringComparison.Ordinal)))
-            messages.Insert(0, (UpgradeMessageStatus.Ok, $"Builds on the forms app base images, {baseImageTag}"));
-        else
-            messages.Insert(0, (UpgradeMessageStatus.Ok, $"Updated to .NET image tag '{version}-alpine'"));
-        return new Result(output, messages, foundDotnetImage);
+        return output;
     }
 
     /// <summary>A Dockerfile instruction, from its first to its last line, with its continuations joined.</summary>
@@ -290,7 +242,7 @@ internal static class DockerfileMigration
         public int Start { get; } = start;
         public int End { get; } = end;
         public string Text { get; } = text;
-        public string Keyword { get; } = text.Split(' ', 2)[0].ToUpperInvariant();
+        public string Keyword { get; } = text.Split(' ', 2)[0];
 
         public static List<Instruction> Parse(IReadOnlyList<string> lines)
         {
@@ -308,9 +260,7 @@ internal static class DockerfileMigration
                 while (text.EndsWith('\\') && end + 1 < lines.Count)
                 {
                     end++;
-                    var next = lines[end].Trim();
-                    if (!next.StartsWith('#'))
-                        text = text[..^1].TrimEnd() + " " + next;
+                    text = text[..^1] + " " + lines[end].Trim();
                 }
                 instructions.Add(
                     new Instruction(start, end, Regex.Replace(text, @"\s+", " ", RegexOptions.None, _timeout))
