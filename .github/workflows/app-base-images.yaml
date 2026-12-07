@@ -70,10 +70,10 @@ jobs:
         env:
           COMMIT: ${{ github.sha }}
           BUILD_FLAGS: --provenance=false --sbom=false
-        run: COMMIT="${COMMIT::10}" make build
+        run: COMMIT="${COMMIT::10}" node build.mjs
 
       - name: Smoke test
-        run: make test
+        run: node test/smoke.mjs
 
       - name: Push
         if: ${{ github.event_name == 'push' }}
@@ -152,7 +152,7 @@ jobs:
             echo "::error::commit must be the first 10 characters of a commit, such as 7ffe7a958a"
             exit 1
           fi
-          line="$(make -s -C src/App/base-images line)"
+          line="$(node --input-type=module -e "import { line } from './src/App/base-images/images.mjs'; console.log(line)")"
           echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for name in forms-app-dotnet forms-app-dotnet-build; do
