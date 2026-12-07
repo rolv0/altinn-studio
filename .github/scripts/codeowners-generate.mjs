@@ -71,6 +71,7 @@ const GROUPS = [
     owner: '@altinn/team-altinn-studio-kjoring',
     roots: [
       'src/cli',
+      'src/App/base-images',
       'src/gitea',
       'src/ci',
       'src/gitea-proxy',
@@ -97,6 +98,7 @@ const GROUPS = [
       'charts/gitea-org-runner-config',
     ],
     extraPaths: [
+      '.github/workflows/app-base-images.yaml',
       '.github/workflows/app-chart-test.yaml',
       '.github/workflows/cli-build-test.yaml',
       '.github/workflows/common-go-build.yaml',

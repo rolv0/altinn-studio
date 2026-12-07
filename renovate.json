@@ -264,6 +264,32 @@
       "pinDigests": false
     },
     {
+      "description": "The forms app base images wrap Microsoft's images by digest. Renovate opens one pull request when either moves, and one of squad kjøring merges it once its smoke test has passed (src/App/base-images)",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["src/App/base-images/*/Dockerfile"],
+      "pinDigests": true,
+      "automerge": false,
+      "groupName": "forms app base images",
+      "groupSlug": "forms-app-base-images",
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "A new .NET or Ubuntu release starts a new line of the forms app base images rather than updating this one, so only the digests move",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["src/App/base-images/*/Dockerfile"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "enabled": false
+    },
+    {
+      "description": "Apps and the base images' own tests name the forms app base images by the tag that moves with every publish, on purpose",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": [
+        "ghcr.io/altinn/altinn-studio/forms-app-dotnet",
+        "ghcr.io/altinn/altinn-studio/forms-app-dotnet-build"
+      ],
+      "enabled": false
+    },
+    {
       "description": "The Agent images build on the agentctl base image of an agentctl release, such as ubuntu-26.04-v0.1.0-preview.14. Docker versioning would read the preview as a compatibility suffix and never update it, so the preview number is the build. A new release is not automerged: its release notes can ask for changes to the manifests in agents/",
       "matchManagers": ["dockerfile"],
       "matchFileNames": ["agents/Dockerfile"],
@@ -299,7 +325,7 @@
       "commitMessageSuffix": ""
     },
     {
-      "matchFileNames": ["src/App/**", "!src/App/template/v8/**"],
+      "matchFileNames": ["src/App/**", "!src/App/template/v8/**", "!src/App/base-images/**"],
       "matchPackageNames": [
         "/dotnet(-|\\/)sdk/",
         "/^Microsoft\\.AspNetCore/",
