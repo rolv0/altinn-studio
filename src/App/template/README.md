@@ -16,7 +16,7 @@ a new app.
 
 `v9` started as a copy of `v8`, migrated once with `studioctl app upgrade v9`. Changes to `v8` are not carried over.
 Each `<id>/global.json` pins the SDK for builds in the template folder, so building `v8` needs a .NET 10 SDK.
-The Dockerfile builds with the SDK in its image.
+The Dockerfile builds with the SDK in its image. v9's Dockerfile builds on the [base images](../base-images/README.md).
 
 To add a version, copy a folder and change its `apptemplate.json`, `App.csproj` and `global.json`. Then add its ID
 wherever the existing IDs appear: the template workflows, `renovate.json` and the Designer Dockerfile. Without the

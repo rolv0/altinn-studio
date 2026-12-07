@@ -24,7 +24,6 @@ locked=(--user 1654:1654 --read-only --tmpfs /tmp --cap-drop ALL --security-opt 
 template=../../template/v9/src
 rsync --recursive --exclude-from="$template/.releaseignore" --exclude-from="$template/.gitignore" \
   "$template/" "$work/app/"
-cp app.Dockerfile "$work/app/Dockerfile"
 "$container" build --tag forms-app-smoke-app "$work/app"
 
 # What the template's version of the app libraries reads at startup, which the runtime gives a deployed app.
