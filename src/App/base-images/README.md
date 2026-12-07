@@ -4,15 +4,16 @@ The images a v9 app's Dockerfile builds on: `forms-app-dotnet-build` for the bui
 last. Studio owns them, so a fix to .NET, its time zone and globalization data or the user an app runs as reaches every
 app at its next release, without a change in the app's source.
 
-- They wrap Microsoft's Ubuntu Chiseled images ([decision-log#42](https://github.com/Altinn/altinn-decision-log/issues/42)).
-  The last stage's image has no shell, so an app's last stage only copies files.
-- The [app chart](../../../charts/app/README.md) runs an app on runtime version 9 as the image's user.
-- Apps name the tag `9-11.0`, the app libraries' major and the .NET version, which every publish moves. The label
+- They wrap Microsoft's Ubuntu Chiseled images. The last stage's image has no shell, so an app's last stage only copies
+  files.
+- The [app chart](../../../charts/app/README.md) runs an app on runtime version 9 as the user these images have.
+- Each folder here is a tag apps name: the app libraries' major, then the .NET version. Every publish moves it. A new
+  .NET version gets a folder of its own, so the old one keeps getting fixes while apps move. The label
   `studio.altinn.forms-app.base-image` on an app's image names the base it was built on.
 
 ## Updates
 
 Renovate opens a pull request when Microsoft's images change. One of squad kjøring merges it once its smoke test has
-passed, after reading Microsoft's release notes when the .NET version changed.
-[app-base-images.yaml](../../../.github/workflows/app-base-images.yaml) publishes the images on merge, and a manual run
-moves `9-11.0` back to an earlier commit's images. Revert the bad commit too, or the next publish brings its images back.
+passed. The run's summary shows the .NET version apps get before and after, with Microsoft's release notes when it
+changes. [app-base-images.yaml](../../../.github/workflows/app-base-images.yaml) publishes the images on merge. A bad
+image is fixed by the next commit, as everything else is.

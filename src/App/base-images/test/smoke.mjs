@@ -1,6 +1,6 @@
-// Runs a check of the globalization and time zone data, and the v9 app template, on the images build.mjs tagged. Both
-// run with the security settings the app chart gives an app on runtime version 9, in
-// charts/app/templates/deployment.yaml.
+// Checks every tag's images as build.mjs built them, with the security settings the app chart gives an app on runtime
+// version 9 (charts/app/templates/deployment.yaml): the image's user, the globalization and time zone data, and that
+// the v9 app template builds and answers on the tag it names.
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
@@ -13,13 +13,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { run } from '../images.mjs';
+import { here, run } from '../images.mjs';
 
-const here = import.meta.dirname;
+const user = '1654';
 const locked = [
   '--user',
-  '1654:1654',
+  `${user}:${user}`,
   '--read-only',
   '--tmpfs',
   '/tmp',
@@ -28,15 +27,37 @@ const locked = [
   '--security-opt',
   'no-new-privileges',
 ];
+const built = JSON.parse(readFileSync(join(here, 'images.json'), 'utf8'));
 const work = mkdtempSync(join(tmpdir(), 'forms-app-smoke-'));
-const app = `forms-app-smoke-app-${process.pid}`;
+const suffix = `${process.pid}-${Date.now()}`;
+const check = `forms-app-smoke-check-${suffix}`;
+const app = `forms-app-smoke-app-${suffix}`;
 
 try {
-  run(['build', '--tag', 'forms-app-smoke-check', join(here, 'check')]);
-  run(['run', '--rm', ...locked, 'forms-app-smoke-check']);
+  for (const tag of new Set(built.map((image) => image.tag))) {
+    const runtime = immutable(tag, 'forms-app-dotnet');
+    const configured = run(['image', 'inspect', '--format', '{{.Config.User}}', runtime], {
+      capture: true,
+    });
+    if (configured !== user)
+      throw new Error(`${runtime} runs as '${configured}', and the app chart runs apps as ${user}`);
+    run([
+      'build',
+      '--tag',
+      check,
+      '--build-arg',
+      `BUILD_IMAGE=${immutable(tag, 'forms-app-dotnet-build')}`,
+      '--build-arg',
+      `RUNTIME_IMAGE=${runtime}`,
+      '--build-arg',
+      `TARGET_FRAMEWORK=net${tag.split('-')[1]}`,
+      join(here, 'test', 'check'),
+    ]);
+    run(['run', '--rm', ...locked, check]);
+  }
 
-  copyTemplate(join(work, 'app'));
-  run(['build', '--tag', 'forms-app-smoke-app', join(work, 'app')]);
+  const dockerfile = templateWithBuiltImages(join(work, 'app'));
+  run(['build', '--tag', app, '--file', dockerfile, join(work, 'app')]);
 
   // What the template's version of the app libraries reads at startup, which the runtime gives a deployed app.
   const secrets = join(work, 'secrets');
@@ -68,8 +89,9 @@ try {
       ...locked,
       '--tmpfs',
       '/mnt/keys:mode=0777',
+      // z relabels the folder where SELinux enforces, so that the container can read it.
       '--volume',
-      `${secrets}:/mnt/app-secrets:ro`,
+      `${secrets}:/mnt/app-secrets:ro,z`,
       '--env',
       'ALTINN_KEYS_DIRECTORY=/mnt/keys',
       '--env',
@@ -80,7 +102,7 @@ try {
       'RUNTIME_APP_SECRETS_APPCODES_FILENAME=app-codes.json',
       '--publish',
       '127.0.0.1::5005',
-      'forms-app-smoke-app',
+      app,
     ],
     { capture: true },
   );
@@ -92,16 +114,23 @@ try {
   console.log('The template app answers /health on the base images.');
 } finally {
   run(['rm', '--force', app], { capture: true, check: false });
-  run(['rmi', '--force', 'forms-app-smoke-check', 'forms-app-smoke-app'], {
-    capture: true,
-    check: false,
-  });
+  run(['rmi', '--force', check, app], { capture: true, check: false });
   rmSync(work, { recursive: true, force: true });
 }
 
-/** Copies the v9 template as Designer copies it into a new app: its files in git, less those .releaseignore lists. */
-function copyTemplate(target) {
-  const template = join(here, '..', '..', 'template', 'v9', 'src');
+/** The immutable reference build.mjs built for the tag and image. */
+function immutable(tag, name) {
+  const image = built.find((candidate) => candidate.tag === tag && candidate.name === name);
+  if (!image) throw new Error(`build.mjs built no ${name} for ${tag}`);
+  return image.immutable;
+}
+
+/**
+ * Copies the v9 template as Designer copies it into a new app: its files in git, less those .releaseignore lists. Its
+ * Dockerfile names the tags apps name, so the copy names the images just built instead.
+ */
+function templateWithBuiltImages(target) {
+  const template = join(here, '..', 'template', 'v9', 'src');
   const ignored = readFileSync(join(template, '.releaseignore'), 'utf8')
     .split(/\r?\n/)
     .filter(Boolean);
@@ -114,13 +143,26 @@ function copyTemplate(target) {
     mkdirSync(dirname(join(target, file)), { recursive: true });
     copyFileSync(join(template, file), join(target, file));
   }
+  const dockerfile = join(target, 'Dockerfile');
+  const named = readFileSync(join(template, 'Dockerfile'), 'utf8');
+  writeFileSync(dockerfile, withBuiltImages(named));
+  return dockerfile;
+}
+
+/** Replaces each tag apps name with the image build.mjs built for it, and fails on one it didn't build. */
+function withBuiltImages(dockerfile) {
+  return dockerfile.replace(/^FROM (ghcr\.io\/altinn\/altinn-studio\/\S+)/gm, (line, reference) => {
+    const image = built.find((candidate) => candidate.moving === reference);
+    if (!image) throw new Error(`build.mjs built no ${reference}`);
+    return `FROM ${image.immutable}`;
+  });
 }
 
 /** Waits up to a minute for the app to answer, and gives up early once its container has stopped. */
 async function answers(url) {
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
-      if ((await fetch(url)).ok) return true;
+      if ((await fetch(url, { signal: AbortSignal.timeout(2000) })).ok) return true;
     } catch {
       // Not listening yet.
     }
@@ -129,7 +171,7 @@ async function answers(url) {
       'true'
     )
       return false;
-    await sleep(1000);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   return false;
 }
