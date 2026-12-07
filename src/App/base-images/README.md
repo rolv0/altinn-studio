@@ -13,7 +13,7 @@ app at its next release, without a change in the app's source.
 
 ## Updates
 
-Renovate opens a pull request when Microsoft's images change. The build refuses an image Microsoft has not signed. One
-of squad kjøring merges the pull request once its smoke test has passed. The run's summary shows the .NET version apps get before and after, with Microsoft's release notes when it
+Renovate opens a pull request when Microsoft's images change. One of squad kjøring merges it once its smoke test has
+passed. The run's summary shows the .NET version apps get before and after, with Microsoft's release notes when it
 changes. [app-base-images.yaml](../../../.github/workflows/app-base-images.yaml) publishes the images on merge. A bad
 image is fixed by the next commit, as everything else is.

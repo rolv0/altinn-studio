@@ -20,7 +20,6 @@ on:
       - src/App/base-images/[0-9]*/*/Dockerfile
       - src/App/base-images/images.mjs
       - src/App/base-images/build.mjs
-      - src/App/base-images/microsoft-signature/**
       - .github/workflows/app-base-images.yaml
 
 permissions:
@@ -64,12 +63,6 @@ jobs:
       # https://github.com/moby/moby/issues/54099.
       - name: Let container processes signal each other (moby/moby#54099)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
-
-      # build.mjs verifies Microsoft's signatures on the images it wraps.
-      - name: Set up Notation
-        uses: notaryproject/notation-action/setup@b6fee73110795d6793253c673bd723f12bcf9bbb # v1.2.2
-        with:
-          version: "1.3.2"
 
       - name: Build
         env:
