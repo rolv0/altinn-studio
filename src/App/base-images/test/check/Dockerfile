@@ -1,11 +1,15 @@
-FROM ghcr.io/altinn/altinn-studio/forms-app-dotnet-build:9-11.0 AS build
+ARG BUILD_IMAGE
+ARG RUNTIME_IMAGE
+
+FROM ${BUILD_IMAGE} AS build
+ARG TARGET_FRAMEWORK
 WORKDIR /check
 COPY Check.csproj .
-RUN dotnet restore Check.csproj
+RUN dotnet restore Check.csproj -p:TargetFramework=${TARGET_FRAMEWORK}
 COPY Program.cs .
-RUN dotnet publish Check.csproj --configuration Release --output /check_output
+RUN dotnet publish Check.csproj --no-restore -p:TargetFramework=${TARGET_FRAMEWORK} --configuration Release --output /check_output
 
-FROM ghcr.io/altinn/altinn-studio/forms-app-dotnet:9-11.0
+FROM ${RUNTIME_IMAGE}
 WORKDIR /check
 COPY --from=build /check_output .
 ENTRYPOINT ["dotnet", "Check.dll"]

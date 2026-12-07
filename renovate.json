@@ -264,21 +264,21 @@
       "pinDigests": false
     },
     {
-      "description": "The forms app base images wrap Microsoft's images by digest. Renovate opens one pull request when either moves, and one of squad kjøring merges it once its smoke test has passed (src/App/base-images)",
+      "description": "The forms app base images wrap Microsoft's images by digest. Renovate opens one pull request when they move, and one of squad kjøring merges it once its smoke test has passed (src/App/base-images). A person approves each one, so it does not wait for a release age",
       "matchManagers": ["dockerfile"],
-      "matchFileNames": ["src/App/base-images/*/Dockerfile"],
+      "matchFileNames": ["src/App/base-images/[0-9]*/*/Dockerfile"],
       "pinDigests": true,
       "automerge": false,
       "groupName": "forms app base images",
       "groupSlug": "forms-app-base-images",
-      "minimumReleaseAgeBehaviour": "timestamp-optional"
+      "minimumReleaseAge": null
     },
     {
-      "description": "A new .NET or Ubuntu release starts a new line of the forms app base images rather than updating this one, so only the digests move",
+      "description": "A new .NET or Ubuntu release in the forms app base images is a new tag folder beside the current one, which keeps getting patches while apps move. Renovate lists it on the Dependency Dashboard rather than opening a pull request",
       "matchManagers": ["dockerfile"],
-      "matchFileNames": ["src/App/base-images/*/Dockerfile"],
+      "matchFileNames": ["src/App/base-images/[0-9]*/*/Dockerfile"],
       "matchUpdateTypes": ["major", "minor", "patch"],
-      "enabled": false
+      "dependencyDashboardApproval": true
     },
     {
       "description": "Apps and the base images' own tests name the forms app base images by the tag that moves with every publish, on purpose",

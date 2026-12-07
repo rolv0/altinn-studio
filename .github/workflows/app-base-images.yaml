@@ -1,8 +1,7 @@
 name: App - base images
 
-# Builds and smoke-tests the forms app base images (src/App/base-images) on each architecture. A push to main
-# publishes them on GitHub's registry and moves the tag apps name. A manual run moves that tag back to the images a
-# commit published.
+# Builds and smoke-tests the forms app base images (src/App/base-images) on each architecture, and writes what they
+# change to the run's summary. A push to main publishes them on GitHub's registry and moves the tags apps name.
 
 on:
   pull_request:
@@ -13,22 +12,18 @@ on:
       - src/App/template/v9/src/**
       - .github/workflows/app-base-images.yaml
       - '!**/*.md'
+  # Only what changes the images publishes them.
   push:
     branches:
       - main
     paths:
-      - src/App/base-images/**
+      - src/App/base-images/[0-9]*/*/Dockerfile
+      - src/App/base-images/images.mjs
+      - src/App/base-images/build.mjs
       - .github/workflows/app-base-images.yaml
-      - '!**/*.md'
-  workflow_dispatch:
-    inputs:
-      commit:
-        description: "The commit whose images the tag apps name moves back to, such as 7ffe7a958a."
-        required: true
 
 permissions:
   contents: read
-  packages: write
 
 # A newer push to main must not cancel a run between its build and publish jobs.
 concurrency:
@@ -38,10 +33,13 @@ concurrency:
 jobs:
   # Each architecture builds and runs its images on a native runner. The publish job joins them.
   build:
-    if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
     name: Build and smoke-test (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # Push each architecture's images from main.
     strategy:
       fail-fast: false
       matrix:
@@ -75,6 +73,10 @@ jobs:
       - name: Smoke test
         run: node test/smoke.mjs
 
+      - name: Summarize the change
+        if: ${{ matrix.arch == 'amd64' }}
+        run: node summary.mjs
+
       - name: Push
         if: ${{ github.event_name == 'push' }}
         env:
@@ -83,17 +85,17 @@ jobs:
         run: |
           set -euo pipefail
           echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          while read -r immutable _; do
+          for immutable in $(jq -r '.[].immutable' images.json); do
             docker tag "$immutable" "$immutable-$ARCH"
             docker push "$immutable-$ARCH"
-          done < images.txt
+          done
 
       - name: Upload the image list
         if: ${{ github.event_name == 'push' && matrix.arch == 'amd64' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: images
-          path: src/App/base-images/images.txt
+          path: src/App/base-images/images.json
           if-no-files-found: error
           retention-days: 1
 
@@ -104,6 +106,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # Join and tag the images.
     steps:
       - name: Download the image list
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -119,51 +124,12 @@ jobs:
           set -euo pipefail
           echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           # The annotations are on the index, which app images do not inherit, unlike labels.
-          while read -r immutable line; do
+          jq -r '.[] | "\(.immutable) \(.moving)"' "$RUNNER_TEMP/images.json" | while read -r immutable moving; do
             docker buildx imagetools create \
               --annotation "index:org.opencontainers.image.source=$SOURCE" \
+              --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
               --annotation "index:org.opencontainers.image.description=A base image for forms apps. See src/App/base-images." \
-              --annotation "index:org.opencontainers.image.licenses=MIT" \
-              --tag "$immutable" --tag "$line" \
+              --tag "$immutable" --tag "$moving" \
               "$immutable-amd64" "$immutable-arm64"
-            docker buildx imagetools inspect "$line"
-          done < "$RUNNER_TEMP/images.txt"
-
-  rollback:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
-    name: Move the tag back
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            src/App/base-images
-
-      - name: Move the tag apps name
-        env:
-          COMMIT: ${{ github.event.inputs.commit }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$COMMIT" =~ ^[0-9a-f]{10}$ ]]; then
-            echo "::error::commit must be the first 10 characters of a commit, such as 7ffe7a958a"
-            exit 1
-          fi
-          line="$(node --input-type=module -e "import { line } from './src/App/base-images/images.mjs'; console.log(line)")"
-          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for name in forms-app-dotnet forms-app-dotnet-build; do
-            repository="ghcr.io/altinn/altinn-studio/$name"
-            # The immutable tag of the commit's multi-platform image, such as 9-11.0.0-7ffe7a958a.
-            tag="$(skopeo list-tags "docker://$repository" |
-              jq -r --arg pattern "^${line%%-*}-${line#*-}\\.[0-9]+-${COMMIT}\$" '.Tags[] | select(test($pattern))')"
-            if [ "$(wc -w <<< "$tag")" != 1 ]; then
-              echo "::error::$repository has no single image of $COMMIT on $line: ${tag:-none}"
-              exit 1
-            fi
-            docker buildx imagetools create --tag "$repository:$line" "$repository:$tag"
-            echo "$repository:$line is now $tag"
+            docker buildx imagetools inspect "$moving"
           done
