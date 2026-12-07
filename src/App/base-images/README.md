@@ -47,5 +47,6 @@ bad image gets the good one at its next release.
 
 ## Build and test
 
-`make build` builds both images for this machine's architecture, and `make test` runs the smoke test on them, as the
-workflow does on each architecture.
+[build.mjs](build.mjs) builds both images for this machine's architecture, and [test/smoke.mjs](test/smoke.mjs) runs
+the smoke test on them, as the workflow does on each architecture. Both run with Node and Docker or Podman, which
+`CONTAINER` names, on any platform.
