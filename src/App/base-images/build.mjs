@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { here, images, repository, run, tags, variable } from './images.mjs';
+import { verifyMicrosoftSignature } from './microsoft-signature/verify.mjs';
 
 const commit =
   process.env.COMMIT ??
@@ -16,6 +17,7 @@ for (const tag of tags()) {
   for (const { name, versionVariable } of images) {
     const folder = join(here, tag, name);
     const upstream = readFileSync(join(folder, 'Dockerfile'), 'utf8').match(/^FROM (\S+)/m)[1];
+    await verifyMicrosoftSignature(upstream);
     run(['pull', '--quiet', upstream], { capture: true });
     const environment = JSON.parse(
       run(['image', 'inspect', '--format', '{{json .Config.Env}}', upstream], { capture: true }),
