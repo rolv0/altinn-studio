@@ -1,0 +1,14 @@
+{
+  "version": "1.0",
+  "trustPolicies": [
+    {
+      "name": "microsoft-dotnet",
+      "registryScopes": ["mcr.microsoft.com/dotnet/aspnet", "mcr.microsoft.com/dotnet/sdk"],
+      "signatureVerification": { "level": "strict" },
+      "trustStores": ["ca:microsoft-supply-chain", "tsa:microsoft-supply-chain"],
+      "trustedIdentities": [
+        "x509.subject: CN=Microsoft SCD Products RSA Signing,O=Microsoft Corporation,L=Redmond,S=Washington,C=US"
+      ]
+    }
+  ]
+}
