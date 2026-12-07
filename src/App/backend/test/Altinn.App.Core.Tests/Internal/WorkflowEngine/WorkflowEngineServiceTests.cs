@@ -2346,7 +2346,7 @@ public class WorkflowEngineServiceTests
             appImplementationFactory,
             authentication.Object,
             new AppIdentifier(Org, App),
-            Options.Create(new AppSettings()),
+            Options.Create(TestRuntimeConfiguration.AppSettings()),
             callbackTokenGenerator.Object,
             new ProcessStepOptionsResolver([]),
             Mock.Of<IAppMetadata>(metadata => metadata.ApplicationMetadata == new ApplicationMetadata(Namespace))
